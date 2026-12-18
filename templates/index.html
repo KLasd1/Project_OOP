@@ -1,0 +1,279 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="hero-banner">
+    <h1 class="fw-bold mb-2">Твоя личная коллекция кино</h1>
+    <p class="mb-0 text-light opacity-75">
+        Сохраняй просмотренные фильмы, ставь оценки, ищи любимые картины и следи за своей статистикой.
+    </p>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body p-4">
+        <h5 class="card-title fw-bold mb-3">➕ Добавить просмотренный фильм</h5>
+        <form action="/add" method="post" class="row g-3 align-items-end">
+            <div class="col-lg-4 col-md-6">
+                <label class="form-label small text-secondary mb-1">Название фильма</label>
+                <div class="input-group">
+                    <input type="text" id="titleInput" name="title" class="form-control" required placeholder="Например: Interstellar">
+                    <button type="button" id="genreBtn" class="btn btn-outline-light" onclick="fillFromAPI()">
+                        Найти жанр
+                    </button>
+                </div>
+                <div id="apiStatus" class="form-text small text-secondary mt-1" style="min-height: 18px;"></div>
+            </div>
+            <div class="col-lg-3 col-md-6">
+                <label class="form-label small text-secondary mb-1">Жанр</label>
+                <input
+                    type="text"
+                    id="genreInput"
+                    name="genre"
+                    class="form-control"
+                    list="genresList"
+                    placeholder="Выберите или введите свой..."
+                    required
+                >
+                <datalist id="genresList">
+                    {% for g in all_genres %}
+                    <option value="{{ g }}"></option>
+                    {% endfor %}
+                </datalist>
+                <div class="form-text small mt-1" style="min-height: 18px;">&nbsp;</div>
+            </div>
+            <div class="col-lg-2 col-md-6">
+                <label class="form-label small text-secondary mb-1">Оценка (1–10)</label>
+                <input type="number" name="rating" class="form-control" min="1" max="10" value="8" required>
+                <div class="form-text small mt-1" style="min-height: 18px;">&nbsp;</div>
+            </div>
+            <div class="col-lg-3 col-md-6">
+                <label class="form-label small text-secondary mb-1">Дата просмотра</label>
+                <input type="date" id="watchDateInput" name="watch_date" class="form-control" required>
+                <div class="form-text small mt-1" style="min-height: 18px;">&nbsp;</div>
+            </div>
+            <div class="col-12">
+                <button type="submit" class="btn btn-primary px-4">Сохранить фильм</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if genres %}
+<div class="card mb-4">
+    <div class="card-body p-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h6 class="card-title fw-bold mb-0">🎨 Цвета жанров</h6>
+            <button class="btn btn-outline-light btn-sm" type="button" onclick="toggleColorEditor()">
+                Редактировать цвета
+            </button>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2">
+            {% for g in genres %}
+            <span class="badge rounded-pill px-3 py-2" style="background-color: {{ genre_colors.get(g, default_color) }}; color: #fff; font-size: 0.85rem;">
+                {{ g }}
+            </span>
+            {% endfor %}
+        </div>
+
+        <form id="colorEditor" action="/genres/colors" method="post" class="mt-3 pt-3 border-top border-secondary border-opacity-25" style="display: none;">
+            <div class="row g-2">
+                {% for g in genres %}
+                <div class="col-6 col-md-3 d-flex align-items-center gap-2">
+                    <input type="color" name="color_{{ g }}" value="{{ genre_colors.get(g, default_color) }}" class="form-control form-control-color form-control-sm">
+                    <span class="small">{{ g }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            <button type="submit" class="btn btn-success btn-sm mt-3">Сохранить цвета</button>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-body p-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+            <h5 class="card-title fw-bold mb-0">🍿 Список просмотренных фильмов ({{ movies|length }})</h5>
+
+            <form method="get" action="/" class="d-flex flex-wrap gap-2">
+                <input
+                    type="text"
+                    name="search"
+                    value="{{ search }}"
+                    class="form-control form-control-sm"
+                    style="width: 220px;"
+                    placeholder="🔍 Поиск по названию..."
+                >
+                <select name="sort" class="form-select form-select-sm" style="width: 220px;" onchange="this.form.submit()">
+                    <option value="newest_added" {% if sort == "newest_added" %}selected{% endif %}>Сначала новые добавления</option>
+                    <option value="oldest_added" {% if sort == "oldest_added" %}selected{% endif %}>Сначала старые добавления</option>
+                    <option value="title_asc" {% if sort == "title_asc" %}selected{% endif %}>По названию (А–Я)</option>
+                    <option value="title_desc" {% if sort == "title_desc" %}selected{% endif %}>По названию (Я–А)</option>
+                    <option value="watch_date" {% if sort == "watch_date" %}selected{% endif %}>По дате просмотра</option>
+                    <option value="rating_desc" {% if sort == "rating_desc" %}selected{% endif %}>По оценке (высокие)</option>
+                </select>
+                <button type="submit" class="btn btn-primary btn-sm">Найти</button>
+                {% if search or sort != "newest_added" %}
+                <a href="/" class="btn btn-outline-light btn-sm">Сбросить</a>
+                {% endif %}
+            </form>
+        </div>
+
+        {% if movies %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Название</th>
+                        <th>Жанр</th>
+                        <th>Оценка</th>
+                        <th>Дата просмотра</th>
+                        <th class="text-end">Действие</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for movie in movies %}
+                    <tr>
+                        <td>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="fw-semibold">{{ movie.title }}</span>
+                                <a
+                                    href="https://www.google.com/search?q={{ (movie.title ~ ' фильм') | urlencode }}"
+                                    target="_blank"
+                                    rel="noopener"
+                                    class="btn btn-outline-light btn-sm py-0 px-2 opacity-75"
+                                    title="Найти в поисковике"
+                                >
+                                    Поиск
+                                </a>
+                                <button
+                                    type="button"
+                                    class="btn btn-outline-info btn-sm py-0 px-2"
+                                    onclick="copyMovieLink({{ movie.id }}, this)"
+                                    title="Скопировать ссылку на фильм"
+                                >
+                                    Ссылка
+                                </button>
+                            </div>
+                        </td>
+                        <td>
+                            <span class="badge rounded-pill px-3 py-1" style="background-color: {{ genre_colors.get(movie.genre, default_color) }}; color: #fff;">
+                                {{ movie.genre }}
+                            </span>
+                        </td>
+                        <td>
+                            {% if movie.rating >= 8 %}
+                                <span class="rating-pill rating-high">★ {{ movie.rating }}/10</span>
+                            {% elif movie.rating >= 5 %}
+                                <span class="rating-pill rating-mid">★ {{ movie.rating }}/10</span>
+                            {% else %}
+                                <span class="rating-pill rating-low">★ {{ movie.rating }}/10</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-secondary">{{ movie.watch_date }}</td>
+                        <td class="text-end">
+                            <form action="/delete/{{ movie.id }}" method="post">
+                                <button type="submit" class="btn btn-outline-danger btn-sm">Удалить</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="text-center py-4 text-secondary">
+            {% if search %}
+                <p class="mb-0">По запросу «<strong class="text-light">{{ search }}</strong>» ничего не найдено.</p>
+            {% else %}
+                <p class="mb-0">Пока нет добавленных фильмов. Добавь первый фильм выше!</p>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+    const GENRE_MAP = {
+        "Action": "Боевик",
+        "Adventure": "Приключения",
+        "Animation": "Мультфильм",
+        "Comedy": "Комедия",
+        "Crime": "Криминал",
+        "Documentary": "Документальный",
+        "Drama": "Драма",
+        "Family": "Семейный",
+        "Fantasy": "Фэнтези",
+        "History": "Исторический",
+        "Horror": "Ужасы",
+        "Music": "Музыка",
+        "Mystery": "Детектив",
+        "Romance": "Мелодрама",
+        "Science Fiction": "Фантастика",
+        "Sci-Fi": "Фантастика",
+        "Thriller": "Триллер",
+        "War": "Военный",
+        "Western": "Вестерн"
+    };
+
+    document.addEventListener("DOMContentLoaded", () => {
+        const dateInput = document.getElementById("watchDateInput");
+        if (dateInput && !dateInput.value) {
+            dateInput.value = new Date().toISOString().slice(0, 10);
+        }
+    });
+
+    function toggleColorEditor() {
+        const editor = document.getElementById("colorEditor");
+        editor.style.display = editor.style.display === "none" ? "block" : "none";
+    }
+
+    async function fillFromAPI() {
+        const titleInput = document.getElementById("titleInput");
+        const genreInput = document.getElementById("genreInput");
+        const statusEl = document.getElementById("apiStatus");
+        const btn = document.getElementById("genreBtn");
+
+        const title = titleInput.value.trim();
+        if (!title) {
+            statusEl.className = "form-text small text-danger mt-1";
+            statusEl.textContent = "Сначала введите название фильма.";
+            return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = "Поиск...";
+        statusEl.className = "form-text small text-secondary mt-1";
+        statusEl.textContent = "Ищем жанр в iTunes...";
+
+        try {
+            const response = await fetch(`/api/search?title=${encodeURIComponent(title)}`);
+            const data = await response.json();
+            if (data.genre) {
+                const translated = GENRE_MAP[data.genre] || data.genre;
+                genreInput.value = translated;
+                statusEl.className = "form-text small text-success mt-1";
+                statusEl.textContent = `Найдено: ${translated}${data.year ? ` (${data.year})` : ""}`;
+            } else {
+                statusEl.className = "form-text small text-warning mt-1";
+                statusEl.textContent = "Жанр не найден — выберите или введите вручную.";
+            }
+        } catch (err) {
+            statusEl.className = "form-text small text-danger mt-1";
+            statusEl.textContent = "Ошибка запроса к API.";
+        } finally {
+            btn.disabled = false;
+            btn.textContent = "Найти жанр";
+        }
+    }
+
+    function copyMovieLink(movieId, btn) {
+        const url = `${window.location.origin}/movie/${movieId}`;
+        navigator.clipboard.writeText(url).then(() => {
+            const oldText = btn.textContent;
+            btn.textContent = "Скопировано!";
+            setTimeout(() => { btn.textContent = oldText; }, 1500);
+        });
+    }
+</script>
+{% endblock %}

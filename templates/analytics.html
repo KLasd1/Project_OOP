@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-md-4">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h6 class="text-muted">Всего фильмов</h6>
+                <h2>{{ stats.total }}</h2>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h6 class="text-muted">Средняя оценка</h6>
+                <h2>{{ stats.avg_rating }} / 10</h2>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h6 class="text-muted">Любимый жанр</h6>
+                <h2>{{ stats.favorite_genre }}</h2>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body text-center">
+        {% if stats.chart_ready %}
+            <img src="/static/charts.png" alt="Графики аналитики" class="img-fluid rounded">
+        {% else %}
+            <p class="text-muted mb-0">Добавь хотя бы один фильм на главной странице, чтобы построить графики.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
