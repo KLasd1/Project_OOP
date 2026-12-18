@@ -13,15 +13,12 @@ from database import Base, engine, get_db
 from models import Movie, User
 from analytics import create_analytics_charts
 
-# Создаем таблицы в базе данных и папку для картинок
 Base.metadata.create_all(bind=engine)
 os.makedirs("static", exist_ok=True)
 
-app = FastAPI(title="Умный кино-дневник")
+app = FastAPI(title="Кино-дневник")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
-
-# --- ЦВЕТА И ПЕРЕВОД ЖАНРОВ ---
 
 COLORS_FILE = "genre_colors.json"
 DEFAULT_COLOR = "#6c757d"
@@ -70,9 +67,39 @@ GENRE_TRANSLATIONS = {
     "Western": "Вестерн",
 }
 
+_TMDB_CACHE: dict[str, tuple[str, str]] | None = None
+
+
+def load_tmdb_genres() -> dict[str, tuple[str, str]]:
+    global _TMDB_CACHE
+    if _TMDB_CACHE is not None:
+        return _TMDB_CACHE
+
+    cache: dict[str, tuple[str, str]] = {}
+    if os.path.exists("tmdb_5000_movies.csv"):
+        try:
+            df = pd.read_csv(
+                "tmdb_5000_movies.csv",
+                usecols=["title", "genres", "release_date"],
+            )
+            for _, row in df.iterrows():
+                title = str(row["title"]).strip().lower() if pd.notna(row["title"]) else ""
+                if not title or title in cache:
+                    continue
+                genres = json.loads(row["genres"]) if pd.notna(row["genres"]) else []
+                if genres:
+                    eng_genre = genres[0].get("name", "")
+                    rus_genre = GENRE_TRANSLATIONS.get(eng_genre, eng_genre)
+                    year = str(row["release_date"])[:4] if pd.notna(row["release_date"]) else ""
+                    cache[title] = (rus_genre, year)
+        except Exception:
+            pass
+
+    _TMDB_CACHE = cache
+    return _TMDB_CACHE
+
 
 def load_genre_colors() -> dict:
-    """Читает цвета жанров из genre_colors.json (или возвращает стандартные)."""
     colors = DEFAULT_GENRE_COLORS.copy()
     if os.path.exists(COLORS_FILE):
         try:
@@ -85,20 +112,15 @@ def load_genre_colors() -> dict:
 
 
 def save_genre_colors(colors: dict):
-    """Сохраняет цвета жанров в genre_colors.json."""
     with open(COLORS_FILE, "w", encoding="utf-8") as f:
         json.dump(colors, f, ensure_ascii=False, indent=2)
 
 
-# --- ПОЛЬЗОВАТЕЛИ И API ---
-
 def hash_password(password: str) -> str:
-    """Превращает пароль в безопасный хэш (SHA-256)."""
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
 def get_current_user(request: Request, db: Session) -> User | None:
-    """Читает user_id из cookie и возвращает текущего пользователя."""
     user_id = request.cookies.get("user_id")
     if not user_id or not user_id.isdigit():
         return None
@@ -106,44 +128,18 @@ def get_current_user(request: Request, db: Session) -> User | None:
 
 
 def find_movie_info_api(title: str) -> dict:
-    """Сначала ищет жанр в локальном tmdb_5000_movies.csv, затем в iTunes API."""
     title_clean = title.strip()
+    cache = load_tmdb_genres()
+    key = title_clean.lower()
 
-    # 1. Быстрый поиск в локальной базе tmdb_5000_movies.csv
-    if os.path.exists("tmdb_5000_movies.csv"):
-        try:
-            df = pd.read_csv(
-                "tmdb_5000_movies.csv",
-                usecols=["title", "genres", "release_date"],
-            )
-            matches = df[
-                df["title"]
-                .fillna("")
-                .str.lower()
-                .str.contains(title_clean.lower(), regex=False)
-            ]
-            if not matches.empty:
-                exact = matches[matches["title"].str.lower() == title_clean.lower()]
-                row = exact.iloc[0] if not exact.empty else matches.iloc[0]
-                genres = json.loads(row["genres"]) if pd.notna(row["genres"]) else []
-                if genres:
-                    eng_genre = genres[0].get("name", "")
-                    rus_genre = GENRE_TRANSLATIONS.get(eng_genre, eng_genre)
-                    year = (
-                        str(row["release_date"])[:4]
-                        if pd.notna(row["release_date"])
-                        else ""
-                    )
-                    return {
-                        "title": str(row["title"]),
-                        "genre": rus_genre,
-                        "year": year,
-                        "found": True,
-                    }
-        except Exception:
-            pass
+    if key in cache:
+        genre, year = cache[key]
+        return {"title": title_clean, "genre": genre, "year": year, "found": True}
 
-    # 2. Запасной вариант — iTunes Search API
+    for cached_title, (genre, year) in cache.items():
+        if key in cached_title:
+            return {"title": title_clean, "genre": genre, "year": year, "found": True}
+
     url = "https://itunes.apple.com/search"
     params = {"term": title_clean, "media": "movie", "entity": "movie", "limit": 3}
 
@@ -165,8 +161,6 @@ def find_movie_info_api(title: str) -> dict:
 
     return {"title": title_clean, "genre": "", "year": "", "found": False}
 
-
-# --- АВТОРИЗАЦИЯ ---
 
 @app.get("/register", response_class=HTMLResponse)
 def register_page(request: Request):
@@ -239,8 +233,6 @@ def logout_user():
     return response
 
 
-# --- ОСНОВНЫЕ СТРАНИЦЫ ---
-
 @app.get("/", response_class=HTMLResponse)
 def index(
     request: Request,
@@ -248,7 +240,6 @@ def index(
     sort: str = "newest_added",
     db: Session = Depends(get_db),
 ):
-    """Главная страница: поиск, сортировка, легенда цветов и таблица фильмов."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
@@ -298,7 +289,6 @@ def index(
 
 @app.get("/movie/{movie_id}", response_class=HTMLResponse)
 def movie_card(request: Request, movie_id: int, db: Session = Depends(get_db)):
-    """Карточка конкретного фильма пользователя."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
@@ -326,7 +316,6 @@ def movie_card(request: Request, movie_id: int, db: Session = Depends(get_db)):
 
 @app.post("/genres/colors")
 async def update_genre_colors(request: Request, db: Session = Depends(get_db)):
-    """Сохраняет отредактированные цвета жанров."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
@@ -351,7 +340,6 @@ def add_movie(
     watch_date: str = Form(...),
     db: Session = Depends(get_db),
 ):
-    """Добавляет новый фильм в дневник текущего пользователя."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
@@ -372,7 +360,6 @@ def add_movie(
 
 @app.post("/delete/{movie_id}")
 def delete_movie(request: Request, movie_id: int, db: Session = Depends(get_db)):
-    """Удаляет фильм, только если он принадлежит текущему пользователю."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
@@ -390,13 +377,11 @@ def delete_movie(request: Request, movie_id: int, db: Session = Depends(get_db))
 
 @app.get("/api/search")
 def search_movie(title: str):
-    """Эндпоинт для автозаполнения жанра по локальному CSV или iTunes API."""
     return find_movie_info_api(title)
 
 
 @app.get("/analytics", response_class=HTMLResponse)
 def analytics(request: Request, db: Session = Depends(get_db)):
-    """Страница с автоматической аналитикой и графиками текущего пользователя."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
