@@ -47,3 +47,5 @@
 3. Запустите load_demo_data 
 4. Запустите main 
 5. Откройте http://127.0.0.1:8000 (или http://localhost:8000)
+
+   в терминале не забыть запустить окружение: uvicorn main:app --reload
